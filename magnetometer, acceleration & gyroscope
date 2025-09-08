@@ -1,0 +1,124 @@
+#include <M5Stack.h>
+#include <Wire.h>
+#include <ICM20948_WE.h>
+#include <SPI.h>
+#include <SD.h>
+
+#define ICM20948_ADDR 0x69
+ICM20948_WE myIMU(ICM20948_ADDR);
+
+const char *magFilePath = "/mag_data.csv";
+const char *gyrFilePath = "/gyr_data.csv";
+const char *accFilePath = "/acc_data.csv";
+
+// Hard iron offsets for magnetometer (µT)
+float magOffsetX = -23.70;
+float magOffsetY = -25.27;
+float magOffsetZ = -54.115;
+
+void setup() {
+  Wire.begin();
+  M5.begin();
+  Serial.begin(115200);
+  while (!Serial) {}
+
+  if (!SD.begin(4)) {
+    M5.Lcd.println("SD init failed!");
+    Serial.println("SD card init failed!");
+    while (1);
+  }
+  M5.Lcd.println("SD card ready.");
+
+  if (!myIMU.init()) Serial.println("ICM20948 not found");
+  else Serial.println("ICM20948 connected");
+
+  if (!myIMU.initMagnetometer()) Serial.println("Magnetometer not found");
+  else Serial.println("Magnetometer connected");
+
+  Serial.println("Calibrating sensor...");
+  delay(1000);
+  myIMU.autoOffsets();
+  Serial.println("Done!");
+
+  myIMU.setMagOpMode(AK09916_CONT_MODE_100HZ);
+  myIMU.setGyrRange(ICM20948_GYRO_RANGE_250);
+  myIMU.setGyrDLPF(ICM20948_DLPF_6);
+  myIMU.setAccRange(ICM20948_ACC_RANGE_2G);
+  myIMU.setAccDLPF(ICM20948_DLPF_6);
+  myIMU.setAccSampleRateDivider(10);
+
+  // Write CSV headers
+  File file = SD.open(magFilePath, FILE_WRITE);
+  if (file) { file.println("Time(ms),MagX(uT),MagY(uT),MagZ(uT)"); file.close(); }
+  file = SD.open(gyrFilePath, FILE_WRITE);
+  if (file) { file.println("Time(ms),GyrX(dps),GyrY(dps),GyrZ(dps)"); file.close(); }
+  file = SD.open(accFilePath, FILE_WRITE);
+  if (file) { file.println("Time(ms),AccX(g),AccY(g),AccZ(g)"); file.close(); }
+
+  M5.Lcd.println("Setup complete.");
+  delay(1000);
+  M5.Lcd.fillScreen(BLACK);
+}
+
+void loop() {
+  myIMU.readSensor();
+  unsigned long timestamp = millis();
+
+  // --- Magnetometer ---
+  xyzFloat magRaw;
+  myIMU.getMagValues(&magRaw);
+  float magX = magRaw.x - magOffsetX;
+  float magY = magRaw.y - magOffsetY;
+  float magZ = magRaw.z - magOffsetZ;
+
+  // --- Gyroscope ---
+  xyzFloat gyr;
+  myIMU.getGyrValues(&gyr);
+
+  // --- Accelerometer ---
+  xyzFloat accRaw;
+  myIMU.getAccRawValues(&accRaw);
+  float accScale = 2.0 / 32768.0; // ±2g
+  float accX = accRaw.x * accScale;
+  float accY = accRaw.y * accScale;
+  float accZ = accRaw.z * accScale;
+
+  // --- Serial output ---
+  Serial.printf("Mag: X=%.2f Y=%.2f Z=%.2f µT\n", magX, magY, magZ);
+  Serial.printf("Gyr: X=%.2f Y=%.2f Z=%.2f dps\n", gyr.x, gyr.y, gyr.z);
+  Serial.printf("Acc: X=%.2f Y=%.2f Z=%.2f g\n", accX, accY, accZ);
+
+  // --- LCD display ---
+  M5.Lcd.setTextSize(2.5);
+  M5.Lcd.setTextColor(WHITE, BLACK);
+
+  // Magnetometer
+  M5.Lcd.setCursor(0, 20); M5.Lcd.println("MAG");
+  M5.Lcd.setCursor(0, 40); M5.Lcd.println(magX);
+  M5.Lcd.setCursor(0, 60); M5.Lcd.println(magY);
+  M5.Lcd.setCursor(0, 80); M5.Lcd.println(magZ);
+
+  // Gyroscope
+  M5.Lcd.setCursor(138, 20); M5.Lcd.println("GYRO");
+  M5.Lcd.setCursor(138, 40); M5.Lcd.println(gyr.x);
+  M5.Lcd.setCursor(138, 60); M5.Lcd.println(gyr.y);
+  M5.Lcd.setCursor(138, 80); M5.Lcd.println(gyr.z);
+
+  // Accelerometer
+  M5.Lcd.setCursor(255, 20); M5.Lcd.println("ACC");
+  M5.Lcd.setCursor(255, 40); M5.Lcd.println(accX);
+  M5.Lcd.setCursor(255, 60); M5.Lcd.println(accY);
+  M5.Lcd.setCursor(255, 80); M5.Lcd.println(accZ);
+
+  // --- SD logging ---
+  File magFile = SD.open(magFilePath, FILE_APPEND);
+  if (magFile) { magFile.printf("%lu,%.2f,%.2f,%.2f\n", timestamp, magX, magY, magZ); magFile.close(); }
+
+  File gyrFile = SD.open(gyrFilePath, FILE_APPEND);
+  if (gyrFile) { gyrFile.printf("%lu,%.2f,%.2f,%.2f\n", timestamp, gyr.x, gyr.y, gyr.z); gyrFile.close(); }
+
+  File accFile = SD.open(accFilePath, FILE_APPEND);
+  if (accFile) { accFile.printf("%lu,%.2f,%.2f,%.2f\n", timestamp, accX, accY, accZ); accFile.close(); }
+
+  delay(1000);
+}
